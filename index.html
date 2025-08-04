@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Invoice-to-Pay ABP Simulation</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <h1>Invoice-to-Pay ABP Simulation</h1>
+  <button onclick="runSimulation()">Run Simulation</button>
+  <pre id="log"></pre>
+  <h2>Audit Trail</h2>
+  <table id="auditTable">
+    <thead>
+      <tr>
+        <th>Timestamp</th>
+        <th>Invoice ID</th>
+        <th>Agent ID</th>
+        <th>Goal</th>
+        <th>Status</th>
+        <th>Anomaly</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <script type="module">
+    import abp from './abp.json' assert { type: 'json' };
+    import invoices from './data/invoices.json' assert { type: 'json' };
+    async function runSimulation() {
+      const logEl = document.getElementById('log');
+      const auditBody = document.querySelector('#auditTable tbody');
+      logEl.textContent = "Running simulation...";
+      auditBody.innerHTML = "";
+      const { logs, audit } = simulate(abp, invoices);
+      logEl.textContent = logs.join("\n");
+      audit.forEach(entry => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${entry.timestamp}</td>
+          <td>${entry.invoice_id}</td>
+          <td>${entry.agent_id}</td>
+          <td>${entry.goal}</td>
+          <td>${entry.status}</td>
+          <td class="${entry.anomaly ? 'flag' : ''}">${entry.anomaly || ''}</td>
+        `;
+        auditBody.appendChild(row);
+      });
+    }
+    function simulate(abp, invoices) {
+      const logs = [], audit = [];
+      for (const invoice of invoices.invoices) {
+        let state = new Set(invoice.trigger_objects);
+        logs.push(`\n== Invoice ${invoice.invoice_id} (${invoice.path}) ==`);
+        const anomaly = invoice.anomaly || null;
+        if (anomaly) logs.push(`⚠️ Anomaly Detected: ${anomaly}`);
+        for (const agent of abp.agents) {
+          const canTrigger = agent.triggers.every(obj => state.has(obj));
+          if (canTrigger) {
+            logs.push(`✅ Agent ${agent.id} executed.`);
+            audit.push({ ...baseEntry(invoice, agent, "executed", anomaly) });
+            agent.creates.forEach(obj => state.add(obj));
+          } else {
+            logs.push(`⏳ Agent ${agent.id} skipped.`);
+            audit.push({ ...baseEntry(invoice, agent, "skipped", anomaly) });
+          }
+        }
+      }
+      return { logs, audit };
+    }
+    function baseEntry(invoice, agent, status, anomaly) {
+      return {
+        invoice_id: invoice.invoice_id,
+        agent_id: agent.id,
+        goal: agent.goal,
+        inputs: agent.triggers,
+        outputs: agent.creates,
+        status,
+        timestamp: new Date().toISOString(),
+        anomaly
+      };
+    }
+  </script>
+</body>
+</html>
